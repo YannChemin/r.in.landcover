@@ -502,7 +502,14 @@ def get_region_center_latlon():
         e, w = float(region["e"]), float(region["w"])
         lat_center = (n + s) / 2.0
         lon_center = (e + w) / 2.0
-        edge_size_m = max(abs(n - s), abs(e - w)) * 111320.0
+        # A degree of longitude covers less ground distance than a
+        # degree of latitude away from the equator (by cos(latitude));
+        # comparing the two spans' actual metre distances (not their
+        # raw degree counts) before taking the max is what actually
+        # determines which axis needs the bigger download.
+        ns_span_m = abs(n - s) * 111320.0
+        ew_span_m = abs(e - w) * 111320.0 * math.cos(math.radians(lat_center))
+        edge_size_m = max(ns_span_m, ew_span_m)
     else:
         region = gs.parse_command("g.region", flags="pb", format="shell")
         lat_center = float(region["ll_clat"])
@@ -747,18 +754,21 @@ def main():
         )
         if not use_gee:
             kwargs["stac"] = stac_url
+        # cubo.create() alone is a lightweight STAC item query: the
+        # returned DataArray is dask-backed (lazy) and its time/date
+        # coordinates are already populated from STAC item metadata,
+        # with no pixel data actually transferred yet -- confirmed
+        # empirically (create() completes in ~1s regardless of edge
+        # size). Actual pixel download only happens at da.compute()
+        # below, which -l must never reach.
         da = cubo.create(**kwargs)
-        gs.verbose("Computing data cube (downloading data)…")
-        da = da.compute()
     except Exception as e:
-        gs.fatal(f"Failed to download data cube: {e}")
+        gs.fatal(f"Failed to query data cube: {e}")
 
     n_items = da.coords["time"].size
     if n_items == 0:
         gs.message("No items found for the given parameters. Exiting.")
         return 0
-
-    gs.message(f"Downloaded {n_items} item(s).")
 
     # Deduplicate by date string (group overlapping tiles by year/date)
     date_strings = [date_str_from_index(da, i) for i in range(n_items)]
@@ -769,6 +779,13 @@ def main():
         for d in unique_dates:
             print(d)
         return 0
+
+    gs.message(f"Found {n_items} item(s), {len(unique_dates)} unique date(s).")
+    gs.verbose("Computing data cube (downloading data)…")
+    try:
+        da = da.compute()
+    except Exception as e:
+        gs.fatal(f"Failed to download data cube: {e}")
 
     gs.message(f"Unique dates: {', '.join(unique_dates)}")
 
@@ -789,8 +806,14 @@ def main():
     # Ensure region resolution compatible with r.import / r.proj
     proj_info = gs.parse_command("g.proj", flags="p", format="shell")
     if proj_info.get("proj") in ("ll", "longlat"):
-        res_deg = resolution / 111320.0
-        gs.run_command("g.region", nsres=res_deg, ewres=res_deg)
+        # A degree of longitude covers less ground distance than a
+        # degree of latitude away from the equator (by cos(latitude)):
+        # using the same degree step for both axes would make the
+        # actual east-west pixel size coarser than resolution=
+        # requests (e.g. ~33% coarser at 47 deg N for a nominal 10m).
+        nsres_deg = resolution / 111320.0
+        ewres_deg = resolution / (111320.0 * math.cos(math.radians(lat)))
+        gs.run_command("g.region", nsres=nsres_deg, ewres=ewres_deg)
 
     # Import loop
     imported_total = 0
@@ -800,12 +823,20 @@ def main():
     for date_str in unique_dates:
         indices = [i for i, d in enumerate(date_strings) if d == date_str]
 
-        # Mosaic overlapping tiles for same year/date
+        # Mosaic overlapping tiles for same year/date. Land cover class
+        # codes are categorical (e.g. ESA WorldCover's 10 = tree cover,
+        # 40 = cropland) -- averaging two tiles' class codes produces
+        # a class that doesn't exist (mean of 10 and 40 is 25, not a
+        # real category), so this is a priority overlay (first tile's
+        # valid pixels win; later tiles only fill in gaps the earlier
+        # ones left as nodata), never a pixel-wise mean.
         if len(indices) == 1:
             da_date = da.isel(time=indices[0])
         else:
             gs.verbose(f"  {date_str}: mosaicking {len(indices)} tile(s)…")
-            da_date = da.isel(time=indices).mean(dim="time", skipna=True)
+            da_date = da.isel(time=indices[0])
+            for i in indices[1:]:
+                da_date = da_date.combine_first(da.isel(time=i))
 
         # Derive temporal interval for STRDS and r.timestamp
         start_iso, end_iso = start_end_from_index(da, indices[0])
