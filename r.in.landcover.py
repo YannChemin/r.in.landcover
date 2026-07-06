@@ -593,7 +593,7 @@ def apply_categories(map_name, collection):
     )
 
 
-def import_band_to_grass(band_array_2d, map_name, crs_str, transform):
+def import_band_to_grass(band_array_2d, map_name, crs_str, transform, collection=None):
     """Write a 2-D array to a temp GeoTIFF and import into GRASS via r.import."""
     import numpy as np
     import rasterio
@@ -609,7 +609,12 @@ def import_band_to_grass(band_array_2d, map_name, crs_str, transform):
         # Land cover classes are integer — preserve as uint16 when possible
         if np.issubdtype(arr.dtype, np.integer):
             arr = arr.astype(np.uint16)
-            nodata_val = 0
+            # 0 is nodata for every supported collection *except*
+            # cop-lc, where CATEGORY_RULES defines 0 as a real class
+            # ("Unknown") -- using it as nodata there would silently
+            # mask real data. 255 isn't a valid cop-lc class (max is
+            # 200), so it's a safe sentinel for that one collection.
+            nodata_val = 255 if collection == "cop-lc" else 0
             dtype_str = "uint16"
         else:
             arr = np.where(np.isfinite(arr), arr, np.nan).astype(np.float32)
@@ -850,7 +855,9 @@ def main():
             arr_2d = da_date.isel(band=j)
 
             try:
-                import_band_to_grass(arr_2d, map_name, crs_str, transform)
+                import_band_to_grass(
+                    arr_2d, map_name, crs_str, transform, collection=collection
+                )
             except Exception as e:
                 gs.warning(f"Failed to import {map_name}: {e}")
                 continue
