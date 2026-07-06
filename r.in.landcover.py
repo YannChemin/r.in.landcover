@@ -532,7 +532,7 @@ def date_str_from_index(da, idx):
     import numpy as np
     import pandas as pd
 
-    t = da.coords["time"].values[idx]
+    t = np.atleast_1d(da.coords["time"].values)[idx]
     if pd.isnull(t):
         # Use start_datetime coordinate (ISO string like
         # "2021-01-01T00:00:00Z"). xarray squeezes a size-1 "time"
@@ -551,7 +551,7 @@ def start_end_from_index(da, idx):
     import pandas as pd
     import numpy as np
 
-    t = da.coords["time"].values[idx]
+    t = np.atleast_1d(da.coords["time"].values)[idx]
     if pd.isnull(t):
         sd = str(np.atleast_1d(da.coords["start_datetime"].values)[idx])[:10]
         ed = str(np.atleast_1d(da.coords["end_datetime"].values)[idx])[:10]
