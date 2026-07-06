@@ -534,8 +534,13 @@ def date_str_from_index(da, idx):
 
     t = da.coords["time"].values[idx]
     if pd.isnull(t):
-        # Use start_datetime coordinate (ISO string like "2021-01-01T00:00:00Z")
-        sd = da.coords["start_datetime"].values[idx]
+        # Use start_datetime coordinate (ISO string like
+        # "2021-01-01T00:00:00Z"). xarray squeezes a size-1 "time"
+        # dimension's non-dimension coordinates (start_datetime,
+        # end_datetime) down to 0-d scalars -- exactly the single
+        # STAC item case (e.g. start=end=same year) -- so these can't
+        # always be indexed with [idx]; atleast_1d handles both.
+        sd = np.atleast_1d(da.coords["start_datetime"].values)[idx]
         return sd[:4]  # just the year
     else:
         return pd.Timestamp(t).strftime("%Y%m%d")
@@ -548,8 +553,8 @@ def start_end_from_index(da, idx):
 
     t = da.coords["time"].values[idx]
     if pd.isnull(t):
-        sd = str(da.coords["start_datetime"].values[idx])[:10]
-        ed = str(da.coords["end_datetime"].values[idx])[:10]
+        sd = str(np.atleast_1d(da.coords["start_datetime"].values)[idx])[:10]
+        ed = str(np.atleast_1d(da.coords["end_datetime"].values)[idx])[:10]
         return sd, ed
     else:
         ts = pd.Timestamp(t)
