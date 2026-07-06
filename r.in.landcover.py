@@ -487,6 +487,27 @@ CATEGORY_RULES = {
 }
 
 
+def _integer_nodata_sentinel(collection):
+    """Returns an integer nodata value guaranteed not to collide with any
+    of a collection's own real category codes. 0 is nodata for most
+    supported collections, but a couple (cop-lc's 0 = "Unknown",
+    dynamicworld's 0 = "Water") use 0 as a real class -- checking each
+    collection's own CATEGORY_RULES (rather than hardcoding a list of
+    which collections happen to do this today) keeps this correct if a
+    future collection is added with the same property.
+    """
+    used_values = set()
+    for line in CATEGORY_RULES.get(collection, "").strip().splitlines():
+        try:
+            used_values.add(int(line.split("|", 1)[0].strip()))
+        except ValueError:
+            continue
+    for candidate in (0, 65535):
+        if candidate not in used_values:
+            return candidate
+    return 65535  # unreachable in practice: no supported collection uses both
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
