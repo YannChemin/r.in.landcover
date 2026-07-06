@@ -632,18 +632,31 @@ def import_band_to_grass(band_array_2d, map_name, crs_str, transform, collection
             if hasattr(band_array_2d, "values")
             else np.asarray(band_array_2d)
         )
-        # Land cover classes are integer — preserve as uint16 when possible
-        if np.issubdtype(arr.dtype, np.integer):
-            arr = arr.astype(np.uint16)
-            # 0 is nodata for every supported collection *except*
-            # cop-lc, where CATEGORY_RULES defines 0 as a real class
-            # ("Unknown") -- using it as nodata there would silently
-            # mask real data. 255 isn't a valid cop-lc class (max is
-            # 200), so it's a safe sentinel for that one collection.
-            nodata_val = 255 if collection == "cop-lc" else 0
+        # cubo/rioxarray return float64 regardless of the source
+        # asset's own dtype (confirmed empirically: ESA WorldCover's
+        # class codes -- genuinely integer land cover categories --
+        # come back as float64), so checking arr.dtype for "is this
+        # integer data" never matches real data; checking whether the
+        # actual finite values are integer-valued is what distinguishes
+        # a categorical land-cover band (class codes, always whole
+        # numbers) from a genuinely continuous one (e.g. cop-lc's
+        # coverfraction bands, dynamicworld's per-class probabilities).
+        finite_mask = np.isfinite(arr)
+        is_categorical = finite_mask.any() and bool(
+            np.all(np.mod(arr[finite_mask], 1) == 0)
+            and np.all(np.abs(arr[finite_mask]) < 65535)
+        )
+        if is_categorical:
+            # 0 is nodata for most supported collections, but a couple
+            # (cop-lc's 0 = "Unknown", dynamicworld's 0 = "Water") use
+            # 0 as a real class -- _integer_nodata_sentinel picks a
+            # value guaranteed not to collide with whichever collection
+            # this is, rather than assuming 0 is always safe.
+            nodata_val = _integer_nodata_sentinel(collection)
+            arr = np.where(finite_mask, arr, nodata_val).astype(np.uint16)
             dtype_str = "uint16"
         else:
-            arr = np.where(np.isfinite(arr), arr, np.nan).astype(np.float32)
+            arr = np.where(finite_mask, arr, np.nan).astype(np.float32)
             nodata_val = float("nan")
             dtype_str = "float32"
 
