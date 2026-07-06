@@ -52,8 +52,24 @@ The `r.timestamp` metadata on each map is set to the year start
 ### Mosaicking
 
 When the requested region spans multiple STAC tiles for the same year,
-the module downloads all overlapping tiles and mosaics them using a
-pixel-wise mean of valid (non-null) values before importing.
+the module downloads all overlapping tiles and mosaics them by
+**priority overlay** (first tile's valid pixels win; later tiles only
+fill in gaps the earlier ones left as nodata) -- not a pixel-wise
+average. Land cover class codes are categorical (e.g. ESA WorldCover's
+`10` = tree cover, `40` = cropland): averaging two class codes
+produces a class that doesn't exist (mean of `10` and `40` is `25`,
+not a real category), so overlapping tiles are combined by which one
+actually has data at each pixel, never by arithmetic mean.
+
+### Latitude-corrected sizing and resolution
+
+A degree of longitude covers less ground distance than a degree of
+latitude away from the equator (by a factor of `cos(latitude)`). The
+module accounts for this both when sizing the downloaded cube (so the
+requested area actually covers the current region's east-west extent,
+not less) and when setting the region's resolution for latlong
+projects (so **resolution**, given in metres, converts to the correct
+east-west degree step, not the same step used for north-south).
 
 ### Color tables and category labels
 
@@ -95,6 +111,12 @@ dataset.
 | 111–116 | Closed forest (subtypes) |
 | 121–126 | Open forest (subtypes) |
 | 200 | Open sea |
+
+Note: unlike every other supported collection, class `0` ("Unknown")
+is a real, meaningful category here -- the module uses a nodata
+sentinel that can't collide with any supported collection's own
+category values (rather than `0`) so these pixels round-trip
+correctly instead of being masked out as missing data.
 
 Additional Copernicus LC bands (specify with `bands=`): `forest_type`,
 `bare-coverfraction`, `urban-coverfraction`, `crops-coverfraction`,
@@ -176,7 +198,7 @@ t.rast.series input=lc_ts_map output=lc_mode method=mode
 ### Listing available years
 
 With **-l** the module prints available year(s) within the requested
-period and exits without importing anything.
+period and exits without downloading or importing anything.
 
 ## REQUIREMENTS
 

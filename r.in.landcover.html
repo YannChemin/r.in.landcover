@@ -1,0 +1,375 @@
+<h2>DESCRIPTION</h2>
+
+<em>r.in.landcover</em> downloads and imports land cover / land use
+raster products into the current GRASS GIS mapset using the
+<a href="https://github.com/ESDS-Leipzig/cubo">cubo</a> Python library.
+Data is fetched from <b>Microsoft Planetary Computer</b> (default, no
+credentials required) or <b>Google Earth Engine</b> (<b>-g</b> flag,
+credentials required).
+
+<p>
+The module reads the current computational region to determine the
+centre coordinates and download extent. Both latlong and projected
+locations are supported. Each year or date is imported as an
+individual raster map; optional STRDS creation and collection-specific
+color tables are supported.
+
+<h3>Output naming</h3>
+
+Raster maps are named <tt>{output}_{date}_{band}</tt>, where
+<tt>{date}</tt> is <tt>YYYY</tt> for annual products or
+<tt>YYYYMMDD</tt> for sub-annual products, and <tt>{band}</tt> is the
+asset name (e.g. <tt>map</tt>, <tt>data</tt>, <tt>landcover</tt>).
+
+<p>
+Example: <tt>landcover_2021_map</tt> for ESA WorldCover 2021.
+
+<h3>Supported collections</h3>
+
+<table>
+<tr><th>Collection ID</th><th>Product</th><th>Resolution</th><th>Period</th><th>Backend</th></tr>
+<tr><td><tt>esa-worldcover</tt></td><td>ESA WorldCover</td><td>10 m</td><td>2020-2021</td><td>Planetary Computer</td></tr>
+<tr><td><tt>io-lulc-annual-v02</tt></td><td>Esri Annual LULC 9-class V2</td><td>10 m</td><td>2017-2023</td><td>Planetary Computer</td></tr>
+<tr><td><tt>io-lulc-9-class</tt></td><td>Esri Annual LULC 9-class V1</td><td>10 m</td><td>2017-2022</td><td>Planetary Computer</td></tr>
+<tr><td><tt>io-lulc</tt></td><td>Esri Land Cover 10-class</td><td>10 m</td><td>2017-2021</td><td>Planetary Computer</td></tr>
+<tr><td><tt>nrcan-landcover</tt></td><td>Land Cover of Canada</td><td>30 m</td><td>2015-2020</td><td>Planetary Computer</td></tr>
+<tr><td><tt>drcog-lulc</tt></td><td>Denver Regional LULC</td><td>1 m</td><td>2018-2020</td><td>Planetary Computer</td></tr>
+<tr><td><tt>cop-lc</tt></td><td>Copernicus Global Land Cover (CGLS-LC100)</td><td>100 m</td><td>2015-2019</td><td>Planetary Computer</td></tr>
+<tr><td><tt>modis-mcd12q1-061</tt></td><td>MODIS MCD12Q1 Land Cover Type</td><td>500 m</td><td>2001-present</td><td>Planetary Computer</td></tr>
+<tr><td><tt>dynamicworld</tt></td><td>Google Dynamic World</td><td>10 m</td><td>2015-present</td><td><b>GEE only</b> (-g)</td></tr>
+</table>
+
+<h2>NOTES</h2>
+
+<h3>Year-based temporal handling</h3>
+
+Most land cover products are annual composites. Their STAC items do
+not carry a point <tt>datetime</tt>, only a <tt>start_datetime</tt> /
+<tt>end_datetime</tt> interval (e.g. <tt>2021-01-01</tt> /
+<tt>2021-12-31</tt>). The module uses <tt>start_datetime</tt> to derive
+the year string used in map names, and registers maps in the STRDS
+with their full year interval so that temporal tools such as
+<tt>t.rast.series</tt> treat them correctly.
+
+<p>
+The <tt>r.timestamp</tt> metadata on each map is set to the year start
+(<tt>01 Jan YYYY 00:00:00</tt>).
+
+<h3>Mosaicking</h3>
+
+When the requested region spans multiple STAC tiles for the same year,
+the module downloads all overlapping tiles and mosaics them by
+<b>priority overlay</b> (first tile's valid pixels win; later tiles
+only fill in gaps the earlier ones left as nodata) -- not a pixel-wise
+average. Land cover class codes are categorical (e.g. ESA WorldCover's
+<tt>10</tt> = tree cover, <tt>40</tt> = cropland): averaging two class
+codes produces a class that doesn't exist (mean of <tt>10</tt> and
+<tt>40</tt> is <tt>25</tt>, not a real category), so overlapping tiles
+are combined by which one actually has data at each pixel, never by
+arithmetic mean.
+
+<h3>Latitude-corrected sizing and resolution</h3>
+
+A degree of longitude covers less ground distance than a degree of
+latitude away from the equator (by a factor of
+<tt>cos(latitude)</tt>). The module accounts for this both when sizing
+the downloaded cube (so the requested area actually covers the current
+region's east-west extent, not less) and when setting the region's
+resolution for latlong projects (so <b>resolution</b>, given in
+metres, converts to the correct east-west degree step, not the same
+step used for north-south).
+
+<h3>Color tables and category labels</h3>
+
+With the <b>-c</b> flag the module applies a collection-specific color
+table (<tt>r.colors</tt>) and class label table (<tt>r.category</tt>)
+after each import. The color schemes follow the official product
+legend for each dataset.
+
+<h4>ESA WorldCover classes</h4>
+
+<table>
+<tr><th>Value</th><th>Class</th></tr>
+<tr><td>10</td><td>Tree cover</td></tr>
+<tr><td>20</td><td>Shrubland</td></tr>
+<tr><td>30</td><td>Grassland</td></tr>
+<tr><td>40</td><td>Cropland</td></tr>
+<tr><td>50</td><td>Built-up</td></tr>
+<tr><td>60</td><td>Bare / sparse vegetation</td></tr>
+<tr><td>70</td><td>Snow and ice</td></tr>
+<tr><td>80</td><td>Permanent water bodies</td></tr>
+<tr><td>90</td><td>Herbaceous wetland</td></tr>
+<tr><td>95</td><td>Mangroves</td></tr>
+<tr><td>100</td><td>Moss and lichen</td></tr>
+</table>
+
+<h4>Copernicus Global Land Cover (cop-lc) -- discrete_classification</h4>
+
+<table>
+<tr><th>Value</th><th>Class</th></tr>
+<tr><td>0</td><td>Unknown</td></tr>
+<tr><td>20</td><td>Shrubs</td></tr>
+<tr><td>30</td><td>Herbaceous vegetation</td></tr>
+<tr><td>40</td><td>Cultivated / agriculture</td></tr>
+<tr><td>50</td><td>Urban / built up</td></tr>
+<tr><td>60</td><td>Bare / sparse vegetation</td></tr>
+<tr><td>70</td><td>Snow and ice</td></tr>
+<tr><td>80</td><td>Permanent water bodies</td></tr>
+<tr><td>90</td><td>Herbaceous wetland</td></tr>
+<tr><td>100</td><td>Moss and lichen</td></tr>
+<tr><td>111-116</td><td>Closed forest (subtypes)</td></tr>
+<tr><td>121-126</td><td>Open forest (subtypes)</td></tr>
+<tr><td>200</td><td>Open sea</td></tr>
+</table>
+
+<p>
+Note: unlike every other supported collection, class <tt>0</tt>
+("Unknown") is a real, meaningful category here -- the module uses a
+nodata sentinel that can't collide with any supported collection's own
+category values (rather than <tt>0</tt>) so these pixels round-trip
+correctly instead of being masked out as missing data.
+
+<p>
+Additional Copernicus LC bands (specify with <b>bands=</b>):
+<tt>forest_type</tt>, <tt>bare-coverfraction</tt>,
+<tt>urban-coverfraction</tt>, <tt>crops-coverfraction</tt>,
+<tt>grass-coverfraction</tt>, <tt>shrubs-coverfraction</tt>,
+<tt>water-permanent-coverfraction</tt>,
+<tt>water-seasonal-coverfraction</tt>, <tt>snow-coverfraction</tt>,
+<tt>moss-coverfraction</tt>, <tt>discrete_classification-proba</tt>.
+
+<h4>MODIS MCD12Q1 (modis-mcd12q1-061) -- LC_Type1 (IGBP)</h4>
+
+<table>
+<tr><th>Value</th><th>Class</th></tr>
+<tr><td>1</td><td>Evergreen needleleaf forests</td></tr>
+<tr><td>2</td><td>Evergreen broadleaf forests</td></tr>
+<tr><td>3</td><td>Deciduous needleleaf forests</td></tr>
+<tr><td>4</td><td>Deciduous broadleaf forests</td></tr>
+<tr><td>5</td><td>Mixed forests</td></tr>
+<tr><td>6</td><td>Closed shrublands</td></tr>
+<tr><td>7</td><td>Open shrublands</td></tr>
+<tr><td>8</td><td>Woody savannas</td></tr>
+<tr><td>9</td><td>Savannas</td></tr>
+<tr><td>10</td><td>Grasslands</td></tr>
+<tr><td>11</td><td>Permanent wetlands</td></tr>
+<tr><td>12</td><td>Croplands</td></tr>
+<tr><td>13</td><td>Urban and built-up lands</td></tr>
+<tr><td>14</td><td>Cropland / natural vegetation mosaics</td></tr>
+<tr><td>15</td><td>Snow and ice</td></tr>
+<tr><td>16</td><td>Barren</td></tr>
+<tr><td>17</td><td>Water bodies</td></tr>
+<tr><td>255</td><td>Unclassified</td></tr>
+</table>
+
+<p>
+Other MODIS MCD12Q1 classification schemes available via
+<b>bands=</b>: <tt>LC_Type2</tt> (UMD), <tt>LC_Type3</tt> (LAI/FPAR),
+<tt>LC_Type4</tt> (BGC), <tt>LC_Type5</tt> (Plant Functional Types),
+<tt>LW</tt> (land/water mask).
+
+<h4>Dynamic World (dynamicworld) -- label <em>(GEE only)</em></h4>
+
+<table>
+<tr><th>Value</th><th>Class</th></tr>
+<tr><td>0</td><td>Water</td></tr>
+<tr><td>1</td><td>Trees</td></tr>
+<tr><td>2</td><td>Grass</td></tr>
+<tr><td>3</td><td>Flooded vegetation</td></tr>
+<tr><td>4</td><td>Crops</td></tr>
+<tr><td>5</td><td>Shrub and scrub</td></tr>
+<tr><td>6</td><td>Built</td></tr>
+<tr><td>7</td><td>Bare</td></tr>
+<tr><td>8</td><td>Snow and ice</td></tr>
+</table>
+
+<p>
+Dynamic World also provides per-class probability bands (0-1 float):
+<tt>water</tt>, <tt>trees</tt>, <tt>grass</tt>,
+<tt>flooded_vegetation</tt>, <tt>crops</tt>, <tt>shrub_and_scrub</tt>,
+<tt>built</tt>, <tt>bare</tt>, <tt>snow_and_ice</tt>.
+
+<h4>Esri LULC 9-class (io-lulc-annual-v02 / io-lulc-9-class)</h4>
+
+<table>
+<tr><th>Value</th><th>Class</th></tr>
+<tr><td>1</td><td>Water</td></tr>
+<tr><td>2</td><td>Trees</td></tr>
+<tr><td>4</td><td>Flooded vegetation</td></tr>
+<tr><td>5</td><td>Crops</td></tr>
+<tr><td>7</td><td>Built area</td></tr>
+<tr><td>8</td><td>Bare ground</td></tr>
+<tr><td>9</td><td>Snow / ice</td></tr>
+<tr><td>10</td><td>Clouds</td></tr>
+<tr><td>11</td><td>Rangeland</td></tr>
+</table>
+
+<h3>Space-Time Raster Dataset (STRDS)</h3>
+
+When the <b>strds</b> option is provided the module creates one STRDS
+per downloaded band and registers all maps as year intervals using a
+<tt>t.register</tt> file (<tt>mapname|start|end</tt>). This makes
+annual land cover maps directly usable with TGRASS tools for change
+analysis:
+
+<div class="code"><pre>
+t.rast.list input=lc_ts_map
+t.rast.series input=lc_ts_map output=lc_mode method=mode
+</pre></div>
+
+<h3>Listing available years</h3>
+
+With <b>-l</b> the module prints available year(s) within the
+requested period and exits without downloading or importing anything.
+
+<h2>REQUIREMENTS</h2>
+
+<div class="code"><pre>
+pip install cubo rasterio rioxarray
+</pre></div>
+
+For GEE support:
+
+<div class="code"><pre>
+pip install earthengine-api
+earthengine authenticate
+</pre></div>
+
+<h3>PROJ version warning</h3>
+
+<b>PROJ &gt;= 7.0 is required.</b> This module writes GeoTIFFs whose CRS
+is resolved from an EPSG code via <tt>rasterio.crs.CRS.from_epsg()</tt>,
+which requires the <tt>proj.db</tt> SQLite authority database
+introduced in PROJ 6 and stabilised in PROJ 7. PROJ 9.x (current) is
+recommended, together with Rasterio &gt;= 1.3 and GDAL &gt;= 3.5.
+
+<div class="code"><pre>
+proj --version
+python3 -c "import pyproj; print(pyproj.proj_version_str)"
+</pre></div>
+
+<h2>EXAMPLES</h2>
+
+<h3>Download ESA WorldCover for both available years</h3>
+
+<div class="code"><pre>
+g.region n=47.73 s=47.68 e=-2.85 w=-2.93
+r.in.landcover collection=esa-worldcover \
+    start=2020 end=2021 \
+    output=lc flags=c
+# Creates: lc_2020_map, lc_2021_map with official color table
+</pre></div>
+
+<h3>Download all Esri Annual LULC into a STRDS</h3>
+
+<div class="code"><pre>
+r.in.landcover collection=io-lulc-annual-v02 \
+    start=2017 end=2023 \
+    output=lc_esri strds=lc_esri_ts flags=c
+t.rast.list input=lc_esri_ts_data
+</pre></div>
+
+<h3>List available years without downloading</h3>
+
+<div class="code"><pre>
+r.in.landcover collection=io-lulc-annual-v02 \
+    start=2017 end=2023 output=dummy flags=l
+</pre></div>
+
+<h3>Land Cover of Canada at 30 m</h3>
+
+<div class="code"><pre>
+g.region n=51.1 s=50.9 e=-114.0 w=-114.2
+r.in.landcover collection=nrcan-landcover \
+    start=2015 end=2020 resolution=30 \
+    output=lc_canada flags=c
+</pre></div>
+
+<h3>Write metadata JSON and create STRDS</h3>
+
+<div class="code"><pre>
+r.in.landcover collection=esa-worldcover \
+    start=2020 end=2021 \
+    output=lc_meta strds=lc_meta_ts flags=cj
+</pre></div>
+
+<h3>Copernicus Global Land Cover (100 m, 2015-2019)</h3>
+
+<div class="code"><pre>
+g.region n=47.73 s=47.68 e=-2.85 w=-2.93
+r.in.landcover collection=cop-lc \
+    start=2015 end=2019 \
+    output=lc_cop strds=lc_cop_ts flags=c
+# Also download fractional cover layers
+r.in.landcover collection=cop-lc \
+    start=2019 end=2019 \
+    bands=bare-coverfraction,urban-coverfraction,crops-coverfraction \
+    output=lc_cop_frac
+</pre></div>
+
+<h3>MODIS MCD12Q1 land cover time series (500 m, 2001-present)</h3>
+
+<div class="code"><pre>
+r.in.landcover collection=modis-mcd12q1-061 \
+    start=2001 end=2023 \
+    output=lc_modis strds=lc_modis_ts flags=c
+# UMD classification instead of default IGBP (LC_Type1)
+r.in.landcover collection=modis-mcd12q1-061 \
+    start=2020 end=2020 \
+    bands=LC_Type2 output=lc_modis_umd
+</pre></div>
+
+<h3>Dynamic World near-real-time (GEE, 10 m)</h3>
+
+<div class="code"><pre>
+# Requires: earthengine authenticate
+r.in.landcover collection=dynamicworld \
+    start=2023-06-01 end=2023-08-31 \
+    output=lc_dw strds=lc_dw_ts flags=gc
+# Download probability bands
+r.in.landcover collection=dynamicworld \
+    start=2023-07-01 end=2023-07-31 \
+    bands=trees,crops,built \
+    output=lc_dw_proba flags=g
+</pre></div>
+
+<h3>Use Google Earth Engine backend</h3>
+
+<div class="code"><pre>
+r.in.landcover collection=ESA/WorldCover/v200 \
+    start=2021 end=2021 output=lc_gee flags=g
+</pre></div>
+
+<h2>SEE ALSO</h2>
+
+<em>
+<a href="r.import.html">r.import</a>,
+<a href="r.colors.html">r.colors</a>,
+<a href="r.category.html">r.category</a>,
+<a href="r.in.sentinel.html">r.in.sentinel</a>,
+<a href="t.create.html">t.create</a>,
+<a href="t.register.html">t.register</a>,
+<a href="t.rast.series.html">t.rast.series</a>,
+<a href="t.rast.algebra.html">t.rast.algebra</a>
+</em>
+
+<h2>REFERENCES</h2>
+
+<ul>
+<li>Zanaga et al. (2022). <em>ESA WorldCover 10 m 2021 v200.</em>
+<a href="https://doi.org/10.5281/zenodo.7254221">doi:10.5281/zenodo.7254221</a></li>
+<li>Buchhorn et al. (2020). <em>Copernicus Global Land Cover Layers -- Collection 3.</em>
+Remote Sensing 12(6):1044. <a href="https://doi.org/10.3390/rs12061044">doi:10.3390/rs12061044</a></li>
+<li>Friedl &amp; Sulla-Menashe (2022). <em>MODIS/Terra+Aqua Land Cover Type Yearly L3 Global 500m
+SIN Grid V061.</em> NASA EOSDIS LPDAAC. <a href="https://doi.org/10.5067/MODIS/MCD12Q1.061">doi:10.5067/MODIS/MCD12Q1.061</a></li>
+<li>Brown et al. (2022). <em>Dynamic World, Near real-time global 10 m land use land cover
+mapping.</em> Scientific Data 9:251. <a href="https://doi.org/10.1038/s41597-022-01307-4">doi:10.1038/s41597-022-01307-4</a></li>
+<li>Karra et al. (2021). <em>Global land use / land cover with Sentinel-2
+and deep learning.</em> IGARSS 2021.</li>
+<li><a href="https://github.com/ESDS-Leipzig/cubo">cubo documentation</a></li>
+<li><a href="https://planetarycomputer.microsoft.com/api/stac/v1">Microsoft Planetary Computer STAC</a></li>
+</ul>
+
+<h2>AUTHOR</h2>
+
+Yann Chemin
